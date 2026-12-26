@@ -1,0 +1,10 @@
+build/
+*.exe
+
+# Doblaje: entorno, ajustes locales y audio (ni grabaciones ni bancos del juego)
+.venv/
+__pycache__/
+doblaje/config.json
+*.wav
+*.bnk
+*.wem

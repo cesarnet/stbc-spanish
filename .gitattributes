@@ -1,0 +1,2 @@
+# Los .bat tienen que llegar con CRLF, tal cual
+*.bat -text
