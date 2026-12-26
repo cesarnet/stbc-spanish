@@ -98,7 +98,15 @@ namespace StbcEs
                 }
                 if (voces.Count == 0) throw new Exception("Ese .zip no es un doblaje: no contiene voces (<PERSONAJE>/<número>.flac o .wav).");
                 Log("Doblaje con " + voces.Count + " voces.");
+                var porPersonaje = LeerVolumen(zip);
+                var volumen = new Dictionary<uint, float>();     // id del audio -> decibelios
+                foreach (var v in voces)
+                {
+                    double db;
+                    if (porPersonaje.TryGetValue((Path.GetFileName(Path.GetDirectoryName(v.Value.FullName)) ?? "").ToUpperInvariant(), out db)) volumen[v.Key] = (float)db;
+                }
 
+                Instalador.Leeme(Juego);
                 Directory.CreateDirectory(Path.GetDirectoryName(Copia(0)));
                 long falta = 1300000000;
                 for (int b = 0; b < 2; b++) if (!File.Exists(Copia(b))) falta += new FileInfo(Actual(b)).Length;
@@ -121,7 +129,7 @@ namespace StbcEs
                     {
                         Log("Preparando " + Bancos[b] + "…");
                         tmps[b] = Actual(b) + ".tmp";
-                        Reconstruir(Copia(b), tmps[b], (id, original) =>
+                        Reconstruir(Copia(b), tmps[b], volumen, (id, original) =>
                         {
                             ZipArchiveEntry e;
                             if (!voces.TryGetValue(id, out e)) return null;
@@ -142,6 +150,19 @@ namespace StbcEs
                 Progreso(100);
                 Log("Doblaje instalado: " + hechas + " voces." + (fallos > 0 ? " " + fallos + " no se han podido usar y suenan en inglés." : ""));
             }
+        }
+
+        // volumen.txt (opcional): «PERSONAJE = decibelios», para subir o bajar a alguien respecto a la voz original
+        static Dictionary<string, double> LeerVolumen(ZipArchive zip)
+        {
+            var d = new Dictionary<string, double>();
+            var e = zip.Entries.FirstOrDefault(x => x.Name.Equals("volumen.txt", StringComparison.OrdinalIgnoreCase));
+            if (e == null || e.Length > 100000) return d;
+            using (var r = new StreamReader(e.Open()))
+                foreach (Match m in Regex.Matches(r.ReadToEnd(), @"^[ \t]*(\w+)[ \t]*=[ \t]*([+-]?\d+(?:[.,]\d+)?)", RegexOptions.Multiline))
+                    d[m.Groups[1].Value.ToUpperInvariant()] = Math.Max(-12, Math.Min(12,
+                        double.Parse(m.Groups[2].Value.Replace(',', '.'), System.Globalization.CultureInfo.InvariantCulture)));
+            return d;
         }
 
         // ---------- bancos de Wwise
@@ -185,22 +206,56 @@ namespace StbcEs
             }
         }
 
+        // Suma decibelios al volumen que el juego da a cada sonido (propiedad 0 de Wwise). Así se sube a un personaje sin comprimir su audio
+        static byte[] AjustarVolumen(byte[] h, Dictionary<uint, float> volumen)
+        {
+            if (volumen.Count == 0) return h;
+            var o = new MemoryStream(h.Length + 65536);
+            o.Write(h, 0, 4);
+            for (int i = 4; i + 5 <= h.Length;)
+            {
+                int l = (int)BitConverter.ToUInt32(h, i + 1);
+                float db;
+                if (h[i] != 2 || !volumen.TryGetValue(BitConverter.ToUInt32(h, i + 14), out db)) { o.Write(h, i, 5 + l); i += 5 + l; continue; }
+                var ob = new byte[5 + l];
+                Array.Copy(h, i, ob, 0, ob.Length);
+                // Tras los datos del audio (23 bytes): efectos, bus (4), padre (4), 1 byte y la lista de propiedades (nº, ids, valores)
+                int fx = ob[24], p = 25 + (fx > 0 ? 1 + 7 * fx : 0) + 1 + 9, n = ob[p], k = Array.IndexOf(ob, (byte)0, p + 1, n);
+                if (k >= 0)
+                {
+                    int q = p + 1 + n + 4 * (k - p - 1);
+                    BitConverter.GetBytes(BitConverter.ToSingle(ob, q) + db).CopyTo(ob, q);
+                    o.Write(ob, 0, ob.Length);
+                }
+                else
+                {
+                    Poner(ob, 1, (uint)l + 5);
+                    ob[p]++;
+                    o.Write(ob, 0, p + 1); o.WriteByte(0);
+                    o.Write(ob, p + 1, n); o.Write(BitConverter.GetBytes(db), 0, 4);
+                    o.Write(ob, p + 1 + n, ob.Length - p - 1 - n);
+                }
+                i += 5 + l;
+            }
+            return o.ToArray();
+        }
+
         // Copia el banco cambiando audios. nuevo(id, original) devuelve el .wem que lo sustituye, o null para dejarlo igual.
         // Va escribiendo según convierte (poca memoria) y al final corrige índice y tamaños.
-        static void Reconstruir(string origen, string destino, Func<uint, byte[], byte[]> nuevo)
+        static void Reconstruir(string origen, string destino, Dictionary<uint, float> volumen, Func<uint, byte[], byte[]> nuevo)
         {
             using (var fi = new FileStream(origen, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
             using (var fo = new FileStream(destino, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 1 << 20))
             {
                 var secs = Secciones(fi);
-                byte[] didx = Cuerpo(fi, secs, "DIDX"), hirc = Cuerpo(fi, secs, "HIRC");
+                byte[] didx = Cuerpo(fi, secs, "DIDX"), hirc = AjustarVolumen(Cuerpo(fi, secs, "HIRC"), volumen);
                 long datos = secs.First(s => s.Tag == "DATA").Pos, pDidx = 0, pHirc = 0, pData = 0, tamData = 0;
                 var tam = new Dictionary<uint, uint>();
                 var w = new BinaryWriter(fo);
                 foreach (var s in secs)
                 {
                     w.Write(System.Text.Encoding.ASCII.GetBytes(s.Tag));
-                    w.Write(s.Tam);
+                    w.Write(s.Tag == "HIRC" ? (uint)hirc.Length : s.Tam);
                     w.Flush();
                     long ini = fo.Position;
                     if (s.Tag == "DIDX") { pDidx = ini; w.Write(didx); }
@@ -272,12 +327,11 @@ namespace StbcEs
             if (v.Max(x => Math.Abs(x)) < 0.01f) throw new Exception("está en silencio");
             v = Recortar(v);
             int srO;
-            float g = Nivel(LeerWav(original, out srO)) / Nivel(v), pico = v.Max(x => Math.Abs(x)) * g;
-            if (pico > 0.95f) g *= 0.95f / pico;
+            v = Igualar(v, Sonoridad(LeerWav(original, out srO)));
             var pcm = new byte[v.Length * 2];
             for (int i = 0; i < v.Length; i++)
             {
-                short x = (short)(Math.Max(-1f, Math.Min(1f, v[i] * g)) * 32767);
+                short x = (short)(Math.Max(-1f, Math.Min(1f, v[i])) * 32767);
                 pcm[2 * i] = (byte)x; pcm[2 * i + 1] = (byte)(x >> 8);
             }
             // Misma cabecera que el audio original (fmt, JUNK…), con otro contenido en «data»
@@ -382,8 +436,66 @@ namespace StbcEs
             return k + 1 < o.Length ? (float)(o[k] + (o[k + 1] - o[k]) * (x - k)) : o[k];
         }
 
-        // Volumen típico de las partes con voz
-        static float Nivel(float[] a) { var e = Rms(a, SR / 50); return e.Length == 0 ? 1e-4f : Percentil(e, .8) + 1e-6f; }
+        // Sonoridad en dB con la ponderación K de la norma ITU-R BS.1770, contando solo los tramos de 50 ms con voz
+        static double Sonoridad(float[] a)
+        {
+            const int F = SR / 20;
+            double x1 = 0, x2 = 0, y1 = 0, y2 = 0, z1 = 0, z2 = 0, s = 0;
+            var e = new List<double>();
+            for (int i = 0; i < a.Length; i++)
+            {
+                double x = a[i];
+                double y = 1.53512485958697 * x - 2.69169618940638 * x1 + 1.19839281085285 * x2 + 1.69065929318241 * y1 - .73248077421585 * y2;
+                double z = y - 2 * y1 + y2 + 1.99004745483398 * z1 - .99007225036621 * z2;
+                x2 = x1; x1 = x; y2 = y1; y1 = y; z2 = z1; z1 = z;
+                s += z * z;
+                if ((i + 1) % F == 0) { e.Add(s / F); s = 0; }
+            }
+            if (e.Count == 0) return 10 * Math.Log10(s / Math.Max(1, a.Length) + 1e-12);
+            double u = e.Max() * .01;
+            return 10 * Math.Log10(e.Where(q => q >= u).Average() + 1e-12);
+        }
+
+        const double Techo = .95;
+
+        // Aplica una ganancia y limita los picos con suavidad (ataque ~3 ms, recuperación ~80 ms), en bloques de 1 ms
+        static float[] Limitar(float[] a, double gan)
+        {
+            const int B = SR / 1000;
+            int n = (a.Length + B - 1) / B;
+            var g = new double[n];
+            for (int b = 0; b < n; b++)
+            {
+                double p = 0;
+                for (int i = b * B; i < Math.Min(a.Length, (b + 1) * B); i++) p = Math.Max(p, Math.Abs(a[i]) * gan);
+                g[b] = p > Techo ? Techo / p : 1;
+            }
+            double rec = 1 - Math.Exp(-1 / 80.0), ata = 1 - Math.Exp(-1 / 3.0);
+            for (int b = 1; b < n; b++) g[b] = Math.Min(g[b], g[b - 1] + (1 - g[b - 1]) * rec);
+            for (int b = n - 2; b >= 0; b--) g[b] = Math.Min(g[b], g[b + 1] + (1 - g[b + 1]) * ata);
+            var o = new float[a.Length];
+            for (int i = 0; i < a.Length; i++)
+            {
+                int b = i / B;
+                double p = Math.Min(g[Math.Max(0, b - 1)], g[b]), q = Math.Min(g[b], g[Math.Min(n - 1, b + 1)]);
+                o[i] = (float)(a[i] * gan * (p + (q - p) * (i % B) / B));
+            }
+            return o;
+        }
+
+        // Lleva la voz a la sonoridad pedida. Las originales están muy comprimidas: sin limitador, las nuevas quedarían más bajas
+        static float[] Igualar(float[] v, double objetivo)
+        {
+            double maximo = 20 * Math.Log10(Techo / v.Max(x => Math.Abs(x))) + 12, g = objetivo - Sonoridad(v);
+            for (int i = 0; ; i++)
+            {
+                g = Math.Min(g, maximo);
+                var y = Limitar(v, Math.Pow(10, g / 20));
+                double d = objetivo - Sonoridad(y);
+                if (i == 3 || Math.Abs(d) < .3 || g >= maximo) return y;
+                g += d;
+            }
+        }
 
         // Quita el silencio de los extremos, con 60 ms de margen y fundidos de 10 ms
         static float[] Recortar(float[] a)

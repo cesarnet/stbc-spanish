@@ -41,6 +41,8 @@ Son voces sintéticas: no se ha clonado la de ningún actor. La interpretación 
 
 Vuelve a abrir el instalador y pulsa **Desinstalar**: quita los textos, los subtítulos y el doblaje, y restaura los archivos originales. También puedes usar «Verificar integridad de los archivos» en Steam.
 
+Mientras haya algo instalado, no borres la carpeta `Traduccion_ES` que aparece dentro del juego: guarda las copias de los archivos originales en inglés. Después de desinstalar ya puedes borrarla.
+
 ### «Windows protegió su PC» (SmartScreen)
 
 Es normal. Windows avisa de cualquier programa descargado que no tenga firma digital de pago y que todavía haya descargado poca gente. No significa que tenga virus.

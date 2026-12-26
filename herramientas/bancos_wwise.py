@@ -125,7 +125,32 @@ def leer_seccion(ruta, secs, tag):
     return None
 
 
-def reconstruir_flujo(entrada, salida, reemplazos):
+def ajustar_volumen(hirc, volumen):
+    """Suma decibelios al volumen que el juego da a cada sonido (propiedad 0). volumen: {mediaID: dB}."""
+    if not volumen:
+        return hirc
+    out, i = bytearray(hirc[:4]), 4
+    while i < len(hirc):
+        l = struct.unpack("<I", hirc[i + 1:i + 5])[0]
+        ob = bytearray(hirc[i:i + 5 + l])
+        i += 5 + l
+        db = volumen.get(struct.unpack("<I", ob[14:18])[0]) if ob[0] == 2 else None
+        if db is not None:
+            # Tras los datos del audio (23 bytes): efectos, bus (4), padre (4), 1 byte y la lista de propiedades
+            p = 25 + (1 + 7 * ob[24] if ob[24] else 0) + 1 + 9
+            n = ob[p]
+            ids = bytes(ob[p + 1:p + 1 + n])
+            if 0 in ids:
+                q = p + 1 + n + 4 * ids.index(0)
+                ob[q:q + 4] = struct.pack("<f", struct.unpack("<f", ob[q:q + 4])[0] + db)
+            else:
+                ob = ob[:p] + bytes([n + 1, 0]) + ids + struct.pack("<f", db) + ob[p + 1 + n:]
+                ob[1:5] = struct.pack("<I", l + 5)
+        out += ob
+    return out
+
+
+def reconstruir_flujo(entrada, salida, reemplazos, volumen=None):
     """Igual que reconstruir(), pero copiando los audios uno a uno desde el disco.
     Escribe en salida + '.tmp' y lo renombra al final: si se interrumpe, 'salida' no se toca."""
     secs = secciones_en_disco(entrada)
@@ -142,7 +167,7 @@ def reconstruir_flujo(entrada, salida, reemplazos):
         tam[a] = n
         pos += n
     tam_data = pos
-    hirc = bytearray(leer_seccion(entrada, secs, b"HIRC"))
+    hirc = ajustar_volumen(bytearray(leer_seccion(entrada, secs, b"HIRC")), volumen)
     i = 4
     while i < len(hirc):
         t, l = hirc[i], struct.unpack("<I", hirc[i + 1:i + 5])[0]

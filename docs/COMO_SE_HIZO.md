@@ -75,7 +75,7 @@ Las respuestas de la IA («Sí, capitán», «Escaneando objetivo»…) no tiene
 2. **Timbres.** Qwen3-TTS (VoiceDesign) inventa una voz para cada personaje a partir de una descripción. No se clona a ningún actor.
 3. **Frases.** Chatterbox Multilingual, con su ajuste para español de España, dice la frase con una voz castellana neutra. Después su conversor de voz le pone el timbre del personaje. A los klingon se les baja el tono tres semitonos, y las comunicaciones llevan un filtro de radio.
 4. **Revisión.** Whisper transcribe cada audio y se compara con el texto. Los dudosos se generan de nuevo y se queda la mejor toma.
-5. **Montaje.** Se recortan los silencios, se iguala el volumen al de la voz original y se reconstruyen los bancos de Wwise (`src/Instalador/Doblaje.cs` o `doblaje/aplicar.py`), cambiando el audio, el índice y los tamaños que guarda cada sonido.
+5. **Montaje.** Se recortan los silencios, se iguala la sonoridad a la de la voz original (ITU-R BS.1770, con limitador) y se reconstruyen los bancos de Wwise (`src/Instalador/Doblaje.cs` o `doblaje/aplicar.py`), cambiando el audio, el índice y los tamaños que guarda cada sonido.
 
 Las onomatopeyas y los vítores conservan el audio original.
 

@@ -115,9 +115,22 @@ namespace StbcEs
         }
 
         // ---------- traducción
+        // Explica qué es Traduccion_ES a quien la encuentre dentro del juego
+        public static void Leeme(string juego)
+        {
+            var c = Path.Combine(juego, "Traduccion_ES");
+            Directory.CreateDirectory(c);
+            File.WriteAllText(Path.Combine(c, "LEEME.txt"),
+                "Esta carpeta la crea el instalador de la traducción al español de Star Trek: Bridge Crew.\r\n\r\n" +
+                "Contiene las copias de los archivos ORIGINALES en inglés (textos, código y voces) y los ajustes de los subtítulos.\r\n\r\n" +
+                "- Mientras tengas la traducción o el doblaje instalados, NO la borres: hace falta para volver al inglés.\r\n" +
+                "- Después de pulsar «Desinstalar» ya no hace falta y puedes borrarla. Si vuelves a instalar, se crea sola.\r\n\r\n" +
+                Info.Repositorio + "\r\n", new UTF8Encoding(true));
+        }
+
         public void InstalarTraduccion()
         {
-            Directory.CreateDirectory(Carpeta);
+            Leeme(Juego);
             string actual = Path.Combine(Loc, "english.txt");
             var es = Traducciones();
 
@@ -250,6 +263,7 @@ namespace StbcEs
 
         public void InstalarSubtitulos()
         {
+            Leeme(Juego);
             Directory.CreateDirectory(CarpetaSubs);
             string dll = Path.Combine(Managed, "Assembly-CSharp.dll");
             if (!File.Exists(BackupDll))
@@ -313,7 +327,7 @@ namespace StbcEs
 
             var hook = Path.Combine(Managed, "SubtitulosHook.dll");
             if (File.Exists(hook)) { File.Delete(hook); Log("SubtitulosHook.dll eliminado."); }
-            Log("Listo. La carpeta Traduccion_ES conserva las copias de seguridad y la configuración; puedes borrarla.");
+            Log("Listo: el juego vuelve a estar como el original, en inglés. La carpeta Traduccion_ES ya no hace falta y puedes borrarla; si vuelves a instalar, se crea sola.");
         }
 
         public string Estado()

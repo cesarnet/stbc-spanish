@@ -90,14 +90,65 @@ def pcm_de_wem(wem):
     return np.frombuffer(data, "<i2").astype(np.float32) / 32768.0
 
 
-def nivel_voz(a):
-    """Volumen típico de las partes con voz (RMS en tramos de 20 ms, percentil 80)."""
-    fr = int(0.02 * SR)
-    n = len(a) // fr
-    if n == 0:
-        return 1e-4
-    e = np.sqrt((a[:n * fr].reshape(n, fr) ** 2).mean(1))
-    return float(np.percentile(e, 80)) + 1e-6
+def sonoridad(a):
+    """dB con la ponderación K de ITU-R BS.1770, contando solo los tramos de 50 ms con voz."""
+    n = 1 << int(np.ceil(np.log2(len(a) + SR // 10)))
+    z = np.exp(-1j * np.arange(n // 2 + 1) * 2 * np.pi / n)
+    h = ((1.53512485958697 - 2.69169618940638 * z + 1.19839281085285 * z * z) / (1 - 1.69065929318241 * z + .73248077421585 * z * z)
+         * (1 - 2 * z + z * z) / (1 - 1.99004745483398 * z + .99007225036621 * z * z))
+    k = np.fft.irfft(np.fft.rfft(a, n) * h, n)[:len(a)]
+    f = SR // 20
+    m = len(k) // f
+    e = (k[:m * f].reshape(m, f) ** 2).mean(1) if m else np.array([(k ** 2).mean()])
+    return 10 * np.log10(e[e >= e.max() * .01].mean() + 1e-12)
+
+
+TECHO = 0.95
+
+
+def limitar(a):
+    """Limita los picos con suavidad (ataque ~3 ms, recuperación ~80 ms), en bloques de 1 ms."""
+    b = SR // 1000
+    n = -(-len(a) // b)
+    y = np.zeros(n * b, np.float32)
+    y[:len(a)] = a
+    g = np.minimum(1, TECHO / np.maximum(np.abs(y.reshape(n, b)).max(1), 1e-9)).tolist()
+    if min(g) >= 1:
+        return a
+    rec, ata = 1 - np.exp(-1 / 80), 1 - np.exp(-1 / 3)
+    for i in range(1, n):
+        g[i] = min(g[i], g[i - 1] + (1 - g[i - 1]) * rec)
+    for i in range(n - 2, -1, -1):
+        g[i] = min(g[i], g[i + 1] + (1 - g[i + 1]) * ata)
+    g = np.array(g)
+    e = np.minimum(np.r_[g[0], g], np.r_[g, g[-1]])
+    return (y * (e[:-1, None] + (e[1:] - e[:-1])[:, None] * np.arange(b) / b).reshape(-1))[:len(a)]
+
+
+def igualar(voz, objetivo):
+    """Lleva la voz a la sonoridad pedida. Las originales están muy comprimidas: sin limitador, quedaría más baja."""
+    maximo = 20 * np.log10(TECHO / np.abs(voz).max()) + 12
+    g = objetivo - sonoridad(voz)
+    for i in range(4):
+        g = min(g, maximo)
+        y = limitar(voz * 10 ** (g / 20))
+        d = objetivo - sonoridad(y)
+        if abs(d) < 0.3 or g >= maximo:
+            break
+        g += d
+    return y
+
+
+def leer_volumen(carpetas):
+    """volumen.txt (opcional) en la carpeta del doblaje: «PERSONAJE = decibelios» respecto a la voz original."""
+    out = {}
+    for c in carpetas:
+        p = os.path.join(c, "volumen.txt")
+        if os.path.exists(p):
+            with open(p, encoding="utf-8-sig") as f:
+                for m in re.finditer(r"^[ \t]*(\w+)[ \t]*=[ \t]*([+-]?\d+(?:[.,]\d+)?)", f.read(), re.M):
+                    out[m.group(1).upper()] = max(-12.0, min(12.0, float(m.group(2).replace(",", "."))))
+    return out
 
 
 def recortar(a, margen=0.06):
@@ -193,6 +244,9 @@ def restaurar(juego):
 
 
 def aplicar(juego, tomas):
+    # El volumen.txt está en la carpeta que contiene a los personajes
+    porcod = leer_volumen(sorted({os.path.dirname(os.path.dirname(r)) for _, r in tomas.values()}))
+    volumen = {mid: porcod[cod] for mid, (cod, _) in tomas.items() if cod in porcod}
     respaldar(juego)
     usadas, fallos = 0, []
     for b in comun.BANCOS:
@@ -207,15 +261,12 @@ def aplicar(juego, tomas):
             except (ValueError, EOFError, wave.Error) as e:
                 fallos.append("%s\\%s: %s" % (cod, os.path.basename(ruta), str(e) or "archivo dañado"))
                 continue
-            voz = voz * (nivel_voz(pcm_de_wem(plantilla)) / nivel_voz(voz))
-            pico = float(np.abs(voz).max())
-            if pico > 0.95:                      # sin saturar: se baja lo justo
-                voz = voz * (0.95 / pico)
+            voz = igualar(voz, sonoridad(pcm_de_wem(plantilla)))
             nuevos[mid] = bw.wav_a_wem(wav_bytes(voz), plantilla)
         if not nuevos:
             copiar_seguro(orig, destino, sha(orig))
             continue
-        tmp, n = bw.reconstruir_flujo(orig, destino, nuevos)
+        tmp, n = bw.reconstruir_flujo(orig, destino, nuevos, volumen)
         if not bw.comprobar_flujo(tmp, nuevos, total):
             os.remove(tmp)
             raise Aviso("El %s nuevo no pasó la comprobación: no se ha cambiado el del juego." % b)

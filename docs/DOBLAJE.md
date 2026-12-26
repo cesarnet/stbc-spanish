@@ -58,6 +58,8 @@ MiDoblaje\
 
 Comprímela en un `.zip` y compártela: cualquiera puede instalarla con el botón **Instalar doblaje…** del instalador, sin Python. También se admite FLAC, que ocupa mucho menos. Los WAV pueden ser de 16, 24 o 32 bits (PCM), a cualquier frecuencia, en mono o estéreo.
 
+Si algún personaje se oye bajo o alto dentro del juego, añade junto a las carpetas un archivo `volumen.txt` con los decibelios que quieras sumar o restar: `ACOMS = 3`, `CREWH = -1.5`.
+
 - Comparte solo tus grabaciones. **No subas `VO.bnk`, `Quasar_VO.bnk` ni audios extraídos del juego**: son de Ubisoft.
 - Pide permiso a quien haya puesto la voz, y a sus padres si es menor.
 
