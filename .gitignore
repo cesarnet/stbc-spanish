@@ -8,3 +8,5 @@ doblaje/config.json
 *.wav
 *.bnk
 *.wem
+*.flac
+*.zip

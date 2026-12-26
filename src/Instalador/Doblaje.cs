@@ -1,6 +1,7 @@
 // Copyright (c) 2026 César Sandín - Licencia MIT (ver LICENSE)
 // Mete un doblaje (.zip con <PERSONAJE>/<mediaID>.flac o .wav) en los bancos de voces de Wwise.
-// Siempre parte de los bancos originales, que se guardan la primera vez en Traduccion_ES\voces.
+// Los bancos originales se guardan la primera vez en Traduccion_ES\voces. Cada .zip cambia solo
+// las voces que trae: las demás se quedan como estén (en inglés o con el doblaje que hubiera).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -120,6 +121,9 @@ namespace StbcEs
                             "Usa «Verificar integridad de los archivos» en Steam y vuelve a intentarlo. No se ha tocado nada.");
                 }
 
+                bool encima = Instalado;
+                Log("Solo cambian las voces que trae el .zip; las demás se quedan como están.");
+
                 int hechas = 0, fallos = 0, total = voces.Count;
                 var tmps = new string[2];
                 try
@@ -129,7 +133,7 @@ namespace StbcEs
                     {
                         Log("Preparando " + Bancos[b] + "…");
                         tmps[b] = Actual(b) + ".tmp";
-                        Reconstruir(Copia(b), tmps[b], volumen, (id, original) =>
+                        Reconstruir(Copia(b), encima ? Actual(b) : null, tmps[b], volumen, (id, original) =>
                         {
                             ZipArchiveEntry e;
                             if (!voces.TryGetValue(id, out e)) return null;
@@ -148,7 +152,7 @@ namespace StbcEs
                 }
                 finally { foreach (var t in tmps) if (t != null && File.Exists(t)) File.Delete(t); }
                 Progreso(100);
-                Log("Doblaje instalado: " + hechas + " voces." + (fallos > 0 ? " " + fallos + " no se han podido usar y suenan en inglés." : ""));
+                Log("Doblaje instalado: " + hechas + " voces." + (fallos > 0 ? " " + fallos + " no se han podido usar y se quedan como estaban." : ""));
             }
         }
 
@@ -240,15 +244,47 @@ namespace StbcEs
             return o.ToArray();
         }
 
-        // Copia el banco cambiando audios. nuevo(id, original) devuelve el .wem que lo sustituye, o null para dejarlo igual.
+        // Volumen que da el banco a cada sonido: id del objeto -> (id del audio, dB)
+        static Dictionary<uint, KeyValuePair<uint, float>> Volumenes(byte[] h)
+        {
+            var d = new Dictionary<uint, KeyValuePair<uint, float>>();
+            for (int i = 4; i + 5 <= h.Length; i += 5 + (int)BitConverter.ToUInt32(h, i + 1))
+            {
+                if (h[i] != 2) continue;
+                int fx = h[i + 24], p = i + 25 + (fx > 0 ? 1 + 7 * fx : 0) + 1 + 9, n = h[p], k = Array.IndexOf(h, (byte)0, p + 1, n);
+                d[BitConverter.ToUInt32(h, i + 5)] = new KeyValuePair<uint, float>(BitConverter.ToUInt32(h, i + 14),
+                    k < 0 ? 0 : BitConverter.ToSingle(h, p + 1 + n + 4 * (k - p - 1)));
+            }
+            return d;
+        }
+
+        // Copia el banco cambiando audios. nuevo(id, original) devuelve el .wem que lo sustituye, o null para dejar el que haya:
+        // el de «puesto» (el banco ya doblado, si se dobla encima) o el original.
         // Va escribiendo según convierte (poca memoria) y al final corrige índice y tamaños.
-        static void Reconstruir(string origen, string destino, Dictionary<uint, float> volumen, Func<uint, byte[], byte[]> nuevo)
+        static void Reconstruir(string origen, string puesto, string destino, Dictionary<uint, float> volumen, Func<uint, byte[], byte[]> nuevo)
         {
             using (var fi = new FileStream(origen, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
+            using (var fp = new FileStream(puesto ?? origen, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
             using (var fo = new FileStream(destino, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 1 << 20))
             {
                 var secs = Secciones(fi);
-                byte[] didx = Cuerpo(fi, secs, "DIDX"), hirc = AjustarVolumen(Cuerpo(fi, secs, "HIRC"), volumen);
+                byte[] didx = Cuerpo(fi, secs, "DIDX"), hirc = Cuerpo(fi, secs, "HIRC");
+                var secsP = Secciones(fp);
+                byte[] didxP = Cuerpo(fp, secsP, "DIDX");
+                long datosP = secsP.First(s => s.Tag == "DATA").Pos;
+                if (didxP.Length != didx.Length) throw new Exception("El doblaje instalado está dañado. Pulsa «Volver a voces en inglés» y vuelve a intentarlo.");
+                if (puesto != null)
+                {
+                    // Se conserva el volumen que el doblaje anterior dio a cada personaje, salvo que el nuevo diga otra cosa
+                    volumen = new Dictionary<uint, float>(volumen);
+                    var antes = Volumenes(hirc);
+                    foreach (var x in Volumenes(Cuerpo(fp, secsP, "HIRC")))
+                    {
+                        KeyValuePair<uint, float> o;
+                        if (antes.TryGetValue(x.Key, out o) && o.Value != x.Value.Value && !volumen.ContainsKey(o.Key)) volumen[o.Key] = x.Value.Value - o.Value;
+                    }
+                }
+                hirc = AjustarVolumen(hirc, volumen);
                 long datos = secs.First(s => s.Tag == "DATA").Pos, pDidx = 0, pHirc = 0, pData = 0, tamData = 0;
                 var tam = new Dictionary<uint, uint>();
                 var w = new BinaryWriter(fo);
@@ -268,7 +304,8 @@ namespace StbcEs
                         {
                             uint id = BitConverter.ToUInt32(didx, i);
                             var wem = Leer(fi, datos + BitConverter.ToUInt32(didx, i + 4), (int)BitConverter.ToUInt32(didx, i + 8));
-                            wem = nuevo(id, wem) ?? wem;
+                            wem = nuevo(id, wem) ?? (puesto == null ? wem :
+                                Leer(fp, datosP + BitConverter.ToUInt32(didxP, i + 4), (int)BitConverter.ToUInt32(didxP, i + 8)));
                             while (n % 16 != 0) { w.Write((byte)0); n++; }
                             Poner(didx, i + 4, (uint)n);
                             Poner(didx, i + 8, (uint)wem.Length);

@@ -388,7 +388,7 @@ namespace StbcEs
             };
 
             // Doblaje: se descarga aparte, en un .zip
-            var ld = new Label { Text = "Doblaje en español (opcional): descarga su .zip y elígelo aquí, sin descomprimir.", AutoSize = true, Location = new Point(18, 240) };
+            var ld = new Label { Text = "Doblaje (opcional): elige un .zip descargado o creado con el estudio, sin descomprimir.", AutoSize = true, Location = new Point(18, 240) };
             bDoblar.Text = "Instalar doblaje…"; bDoblar.SetBounds(18, 262, 160, 34);
             bIngles.Text = "Volver a voces en inglés"; bIngles.SetBounds(186, 262, 190, 34);
             barra.SetBounds(388, 268, 214, 22); barra.Visible = false;

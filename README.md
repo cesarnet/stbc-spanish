@@ -67,13 +67,15 @@ Una actualización puede sobrescribir los archivos traducidos y el juego volver�
 
 ## Pon tu propia voz
 
-La carpeta [`doblaje/`](doblaje) trae un estudio para grabar a los personajes con tu micrófono y meter las voces en el juego:
+La carpeta [`doblaje/`](doblaje) trae un estudio para doblar a los personajes con tu micrófono:
 
-1. `1_grabar_voces.bat`: eliges personaje y grabas frase a frase.
-2. `2_meter_en_el_juego.bat`: eliges la carpeta con las voces y las mete en tu copia del juego.
-3. `3_volver_al_ingles.bat`: devuelve las voces originales.
+1. Abre `Estudio_de_doblaje.bat`, elige personaje y graba frase a frase. Puedes hacer solo unas pocas.
+2. Pulsa **Crear .zip…**.
+3. En el instalador, pulsa **Instalar doblaje…** y elige ese `.zip`.
 
-Necesita Python 3. Guía completa: [docs/DOBLAJE.md](docs/DOBLAJE.md).
+Cada `.zip` cambia solo las voces que trae. Si ya tienes puesto el doblaje con IA, el tuyo va encima; para quitarlo, vuelve a instalar el de la IA.
+
+El estudio necesita Python 3. Guía completa: [docs/DOBLAJE.md](docs/DOBLAJE.md).
 
 ## Problemas conocidos
 
@@ -120,7 +122,7 @@ datos/voces_es.tsv           Respuestas de la tripulación: mediaID <tab> línea
 src/Instalador/              Instalador WinForms (.NET 4), parcheo con Mono.Cecil y doblaje
 src/SubtitulosHook/          DLL que corre dentro del juego y pinta los subtítulos
 terceros/Mono.Cecil/         Mono.Cecil 0.10.4 (MIT)
-doblaje/                     Estudio de grabación y aplicador de doblajes (Python)
+doblaje/                     Estudio de grabación (Python)
 herramientas/                Validador, extracción y transcripción de voces, bancos de Wwise
 ```
 

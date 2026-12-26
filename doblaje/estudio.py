@@ -4,13 +4,14 @@
 Uso:  python estudio.py [<carpeta de grabaciones>] [--juego <carpeta del juego>]
 
 Teclas:  Espacio = grabar / parar   O = escuchar original   E = escuchar tu toma
-         Flecha derecha = siguiente   Flecha izquierda = anterior
+         Flecha derecha = siguiente   Flecha izquierda = anterior   Supr = borrar tu toma
 Cada toma se guarda sola al parar (WAV 48 kHz mono) en <grabaciones>/<PERSONAJE>/<mediaID>.wav.
-Repetir una frase sobrescribe la toma anterior. Se puede cerrar y seguir otro día.
+Al repetir o borrar una frase, la toma anterior pasa a <grabaciones>/_borradas. Se puede cerrar y seguir otro día.
+«Crear .zip» empaqueta lo grabado para meterlo en el juego con el instalador, o para compartirlo.
 """
-import argparse, os, re, sys, json, shutil
+import argparse, io, os, re, subprocess, sys, time, json, shutil, zipfile
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 import numpy as np
 import sounddevice as sd
 import soundfile as sf
@@ -110,7 +111,7 @@ class Estudio(tk.Tk):
     def __init__(self, juego, salida):
         super().__init__()
         self.title("Estudio de doblaje - Star Trek: Bridge Crew")
-        self.geometry("1120x600")
+        self.geometry("1180x620")
         self.configure(bg="#14161c")
         self.juego, self.salida = juego, salida
         self.pj = cargar(juego, salida)
@@ -152,6 +153,8 @@ class Estudio(tk.Tk):
         self.lbl_dir = ttk.Label(fila, text=salida)
         self.lbl_dir.pack(side="left", padx=6)
         ttk.Button(fila, text="Cambiar carpeta…", command=self.cambiar_carpeta, takefocus=False).pack(side="right")
+        self.b_zip = ttk.Button(fila, text="Crear .zip…", command=self.crear_zip, takefocus=False)
+        self.b_zip.pack(side="right", padx=8)
 
         self.lbl_prog = tk.Label(self, text="Elige un personaje", font=("Segoe UI", 11), bg="#14161c", fg="#8ab")
         self.lbl_prog.pack(anchor="w", padx=14)
@@ -167,6 +170,9 @@ class Estudio(tk.Tk):
         self.cv.pack(fill="x", padx=14, pady=12)
         self.lbl_info = tk.Label(self, text="", font=("Segoe UI", 11), bg="#14161c", fg="#bcd")
         self.lbl_info.pack(anchor="w", padx=14)
+        self.lbl_arch = tk.Label(self, text="", font=("Segoe UI", 10, "underline"), bg="#14161c", fg="#8ab", cursor="hand2")
+        self.lbl_arch.pack(anchor="w", padx=14, pady=(4, 0))
+        self.lbl_arch.bind("<Button-1>", lambda e: self.ver_archivo())
 
         bar = ttk.Frame(self, padding=10)
         bar.pack(side="bottom", fill="x")
@@ -175,6 +181,9 @@ class Estudio(tk.Tk):
         self.b_rec = ttk.Button(bar, text="● Grabar (Espacio)", command=self.alternar, takefocus=False)
         self.b_rec.pack(side="left", padx=8)
         ttk.Button(bar, text="▶ Mi toma (E)", command=self.oir_toma, takefocus=False).pack(side="left", padx=8)
+        ttk.Button(bar, text="Elegir audio…", command=self.elegir_audio, takefocus=False).pack(side="left", padx=8)
+        self.b_borrar = ttk.Button(bar, text="Borrar toma (Supr)", command=self.borrar_toma, takefocus=False)
+        self.b_borrar.pack(side="left", padx=8)
         ttk.Button(bar, text="Siguiente ▶", command=lambda: self.mover(1), takefocus=False).pack(side="right")
 
         self.bind("<space>", lambda e: self.alternar())
@@ -182,6 +191,7 @@ class Estudio(tk.Tk):
         self.bind("<Left>", lambda e: self.mover(-1))
         self.bind("o", lambda e: self.oir_original())
         self.bind("e", lambda e: self.oir_toma())
+        self.bind("<Delete>", lambda e: self.borrar_toma())
         self.retomar()
         self.after(50, self.pintar_nivel)
 
@@ -211,6 +221,65 @@ class Estudio(tk.Tk):
             self.salida = d
             self.lbl_dir.config(text=d)
             self.retomar()
+
+    def crear_zip(self):
+        """Empaqueta todo lo grabado en esta carpeta, en FLAC, para el botón «Instalar doblaje…» del instalador."""
+        if self.grabando:
+            return
+        tomas = []
+        for cod in sorted(self.pj):
+            for f in self.pj[cod]:
+                hay = [p for p in (os.path.join(self.salida, cod, "%d.wav" % m) for m in f["mids"]) if os.path.exists(p)]
+                if hay:   # la misma toma vale para todas las veces que se dice la frase
+                    tomas += [(cod, m, hay[0]) for m in f["mids"]]
+        if not tomas:
+            messagebox.showinfo("Crear .zip", "Todavía no hay nada grabado en esta carpeta.", parent=self)
+            return
+        destino = filedialog.asksaveasfilename(parent=self, title="Guardar el doblaje", defaultextension=".zip",
+                                               filetypes=[("Doblaje", "*.zip")], initialfile="Mi_doblaje.zip")
+        if not destino:
+            return
+        texto = self.b_zip.cget("text")
+        try:
+            malas = self.escribir_zip(destino, tomas)
+        except OSError as e:
+            messagebox.showerror("Crear .zip", "No se ha podido guardar:\n%s" % e, parent=self)
+            return
+        finally:
+            self.b_zip.config(text=texto)
+        n = {}
+        for cod, _, _ in tomas:
+            n[cod] = n.get(cod, 0) + 1
+        messagebox.showinfo("Crear .zip", "Listo: %s\n\n%s\n%s\nPara oírlo en el juego, abre el instalador, pulsa «Instalar doblaje…» y elige "
+                            "este .zip. Si ya tienes otro doblaje, solo cambiarán estas voces." % (
+                                destino, ", ".join("%s (%d)" % x for x in n.items()),
+                                "%d tomas no se han podido leer.\n" % malas if malas else ""), parent=self)
+
+    def escribir_zip(self, destino, tomas):
+        malas, tmp, leida, datos = 0, destino + ".tmp", None, None
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+            for i, (cod, mid, ruta) in enumerate(tomas):
+                if i % 10 == 0:
+                    self.b_zip.config(text="%d %%" % (100 * i // len(tomas)))
+                    self.update_idletasks()
+                if ruta != leida:
+                    leida, datos = ruta, None
+                    try:
+                        a, sr = sf.read(ruta, dtype="int16")
+                        b = io.BytesIO()
+                        sf.write(b, a, sr, format="FLAC", subtype="PCM_16")
+                        datos = b.getvalue()
+                    except RuntimeError:
+                        pass
+                if datos is None:
+                    malas += 1
+                else:
+                    z.writestr("%s/%d.flac" % (cod, mid), datos)
+            vol = os.path.join(self.salida, "volumen.txt")
+            if os.path.exists(vol):
+                z.write(vol, "volumen.txt")
+        os.replace(tmp, destino)
+        return malas
 
     # ---- navegación
     def ruta(self, f):
@@ -275,6 +344,8 @@ class Estudio(tk.Tk):
             d = sf.info(toma).duration
             extra = "   ·   tu toma: %.1f s %s" % (d, self.aviso(d, seg))
         self.lbl_info.config(text="Duración del original: %.1f s%s" % (seg, extra))
+        self.lbl_arch.config(text=("Archivo de tu toma: " + toma) if extra else "")
+        self.b_borrar.state(["!disabled" if extra else "disabled"])
         json.dump({"cod": self.cod, "i": self.i}, open(os.path.join(self.salida, "progreso.json"), "w", encoding="utf-8"))
 
     @staticmethod
@@ -292,6 +363,67 @@ class Estudio(tk.Tk):
         if self.cod and not self.grabando and os.path.exists(self.ruta(self.pj[self.cod][self.i])):
             a, sr = sf.read(self.ruta(self.pj[self.cod][self.i]), dtype="float32")
             sd.play(a, sr)
+
+    def ver_archivo(self):
+        """Abre la carpeta de la toma con el archivo seleccionado."""
+        toma = self.cod and self.ruta(self.pj[self.cod][self.i])
+        if toma and os.path.exists(toma) and sys.platform == "win32":
+            subprocess.Popen('explorer /select,"%s"' % os.path.normpath(toma))
+
+    def borrar_toma(self):
+        """Quita la toma de esta frase. No la destruye: la mueve a _borradas, por si acaso."""
+        if not self.cod or self.grabando:
+            return
+        f = self.pj[self.cod][self.i]
+        hay = [m for m in f["mids"] if os.path.exists(os.path.join(self.salida, self.cod, "%d.wav" % m))]
+        if not hay or not messagebox.askyesno("Borrar toma", "¿Borrar tu toma de esta frase?\n\n«%s»\n\nSe guarda una copia en la carpeta "
+                                              "_borradas de tus grabaciones." % f["es"], parent=self):
+            return
+        sd.stop()
+        try:
+            self.apartar_toma()
+        except OSError as e:
+            messagebox.showerror("Borrar toma", "No se ha podido borrar:\n%s" % e, parent=self)
+        self.mostrar()
+
+    def elegir_audio(self):
+        """Usa como toma un audio hecho en otro sitio (otra grabadora, un generador de voz...)."""
+        if not self.cod or self.grabando:
+            return
+        ini = comun.config().get("audios", "")
+        ruta = filedialog.askopenfilename(parent=self, title="Audio para: " + self.pj[self.cod][self.i]["es"][:80],
+                                          initialdir=ini if os.path.isdir(ini) else None,
+                                          filetypes=[("Audio", "*.wav *.flac *.mp3 *.ogg"), ("Todos", "*.*")])
+        if not ruta:
+            return
+        comun.recordar(audios=os.path.dirname(ruta))
+        try:
+            a, sr = sf.read(ruta, dtype="float32", always_2d=True)
+        except RuntimeError:
+            messagebox.showerror("Elegir audio", "No se puede leer ese archivo. Usa WAV, FLAC, MP3 u OGG.", parent=self)
+            return
+        self.guardar_toma(a.mean(1), sr)
+        self.mostrar()
+
+    def apartar_toma(self):
+        """Mueve la toma actual a _borradas, para poder recuperarla."""
+        d = os.path.join(self.salida, "_borradas", self.cod)
+        guardada = False
+        for m in self.pj[self.cod][self.i]["mids"]:   # la misma toma está copiada en todas las veces que se dice la frase
+            p = os.path.join(self.salida, self.cod, "%d.wav" % m)
+            if os.path.exists(p):
+                if guardada:
+                    os.remove(p)
+                else:
+                    os.makedirs(d, exist_ok=True)
+                    os.replace(p, os.path.join(d, "%d_%s.wav" % (m, time.strftime("%Y%m%d_%H%M%S"))))
+                    guardada = True
+
+    def guardar_toma(self, a, sr):
+        sd.stop()
+        self.apartar_toma()
+        for mid in self.pj[self.cod][self.i]["mids"]:   # misma toma para todas las frases con este texto
+            sf.write(os.path.join(self.salida, self.cod, "%d.wav" % mid), a.astype(np.float32), sr, subtype="PCM_16")
 
     def alternar(self):
         if not self.cod:
@@ -339,9 +471,7 @@ class Estudio(tk.Tk):
             pico = float(np.abs(a).max()) if len(a) else 0
             if pico < 0.02:
                 messagebox.showwarning("Sin sonido", "La toma está casi en silencio. ¿Es el micrófono correcto?")
-            f = self.pj[self.cod][self.i]
-            for mid in f["mids"]:   # misma toma para todas las frases con este texto
-                sf.write(os.path.join(self.salida, self.cod, "%d.wav" % mid), a.astype(np.float32), SR, subtype="PCM_16")
+            self.guardar_toma(a, SR)
             if pico > 0.98:
                 messagebox.showinfo("Saturación", "La toma satura (demasiado fuerte). Aléjate un poco del micrófono y repítela.")
             self.mostrar()
